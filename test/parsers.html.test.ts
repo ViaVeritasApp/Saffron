@@ -110,6 +110,22 @@ describe("HTML parser", function () {
         });
     });
 
+    it('Option: html', function () {
+        return getApp().scrape(JSON.parse(fs.readFileSync('./test/sources/html/html6.json', 'utf-8'))).then(result => {
+            const articles = result.articles;
+            expect(articles.length).to.equal(10);
+
+            const article = articles[0];
+            // The same field html1 reads as text, asked for as markup.
+            expect(article.content).to.contain('<p style="text-align: justify;">');
+            expect(article.content).to.contain('Στις 26 Αυγούστου έφυγε από κοντά μας');
+
+            // Every other field is untouched by the option.
+            expect(article.title).to.equal('Εις μνήμην Χρυσούλας Τόμπρου');
+            expect(article.url).to.equal('/unipi/el/ανακοινώσεις/item/13591-εις-μνήμην-χρυσούλας-τόμπρου.html');
+        });
+    });
+
     it('Option: skip', function () {
         return getApp().scrape(JSON.parse(fs.readFileSync('./test/sources/html/html5.json', 'utf-8'))).then(result => {
             const articles = result.articles;

@@ -464,6 +464,7 @@ type Instructions = {
       find?: string[];
       attributes?: string[];
       multiple?: boolean;
+      html?: boolean;
 
       static?: string;
     };

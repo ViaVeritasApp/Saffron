@@ -3,13 +3,17 @@ import {Attachment} from "../types/article.js";
 import {cleanupHTMLText} from "./decode.js";
 import * as cheerio from 'cheerio';
 
-export function parseHTMLField(data: string | any[], excessive: boolean): string | undefined {
+export function parseHTMLField(data: string | any[], excessive: boolean, keepMarkup: boolean = false): string | undefined {
     let ret;
     if (Array.isArray(data) && data[0]?.value)
         ret = data[0].value;
     else if (typeof data === 'string')
         ret = data;
-    return ret ? cleanupHTMLText(ret, excessive) : ret;
+    if (!ret) return ret;
+
+    // A field extracted as markup is returned untouched: cleanupHTMLText decodes entities,
+    // which would turn a literal &lt;script&gt; in the copy into a real tag.
+    return keepMarkup ? ret : cleanupHTMLText(ret, excessive);
 }
 
 export function isSkippedHTMLNode(skip: HtmlSkipOptions[] | undefined, cheerioLoad: cheerio.CheerioAPI, element: cheerio.BasicAcceptedElems<any>, index: number): boolean {

@@ -33,6 +33,7 @@ export type HTMLInstructions = {
             find?: string[];
             attributes?: string[];
             multiple?: boolean;
+            html?: boolean;
 
             static?: string;
         };
@@ -117,13 +118,20 @@ export class HTMLParser extends Parser<HTMLInstructions> {
             if (typeof options.multiple !== 'boolean' && options.multiple !== undefined)
                 throw new Error(`article.${key}.multiple must be boolean`);
 
+            if (typeof options.html !== 'boolean' && options.html !== undefined)
+                throw new Error(`article.${key}.html must be boolean`);
+
+            // Attributes read attribute values, which have no markup to keep.
+            if (options.html && options.attributes !== undefined)
+                throw new Error(`article.${key}.html cannot be combined with attributes`);
+
             if (typeof options.static !== 'string' && options.static !== undefined)
                 throw new Error(`article.${key}.static must be string`);
 
             // If static exists, then except parent all fields must not be defined
             if (options.static !== undefined) {
-                if (options.class !== undefined || options.find !== undefined || options.attributes !== undefined || options.multiple !== undefined)
-                    throw new Error(`article.${key}: when the static key is defined the keys class, find, attributes and multiple must not be defined`);
+                if (options.class !== undefined || options.find !== undefined || options.attributes !== undefined || options.multiple !== undefined || options.html !== undefined)
+                    throw new Error(`article.${key}: when the static key is defined the keys class, find, attributes, multiple and html must not be defined`);
             }
             // At least one field must be mentioned
             else if (options.class === undefined && options.find === undefined && options.attributes === undefined && options.multiple === undefined)
@@ -159,11 +167,13 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                 const find = opts.find ?? [];
                 const multiple = opts.multiple ?? false;
                 const attributes = opts.attributes ?? [];
+                const asHtml = opts.html ?? false;
 
-                if (find.length == 0 && !multiple && attributes.length == 0)
-                    articleData[item] = cheerioLoad(element).find(opts.class!).text();
-                else
-                    articleData[item] = this.getData(cheerioLoad, element, multiple, attributes, find, _class);
+                if (find.length == 0 && !multiple && attributes.length == 0) {
+                    const location = cheerioLoad(element).find(opts.class!);
+                    articleData[item] = asHtml ? (location.html() ?? '') : location.text();
+                } else
+                    articleData[item] = this.getData(cheerioLoad, element, multiple, attributes, find, _class, asHtml);
             }
 
             // Utility to merge fields with parent
@@ -195,13 +205,15 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                 extra: {},
             } as Partial<Article>;
 
-            article.title = parseHTMLField(articleData.title, true);
-            article.content = parseHTMLField(articleData.content, false);
+            const keepsMarkup = (field: string) => options[field]?.html === true;
+
+            article.title = parseHTMLField(articleData.title, true, keepsMarkup('title'));
+            article.content = parseHTMLField(articleData.content, false, keepsMarkup('content'));
             article.url = parseHTMLField(articleData.url, false);
             article.publication_date = parseHTMLField(articleData.publication_date, false);
             article.thumbnail_url = parseHTMLField(articleData.thumbnail_url, false);
 
-            article.author_name = parseHTMLField(articleData.author_name, true);
+            article.author_name = parseHTMLField(articleData.author_name, true, keepsMarkup('author_name'));
             article.author_image_url = parseHTMLField(articleData.url, false);
 
             if (articleData.categories) {
@@ -253,7 +265,7 @@ export class HTMLParser extends Parser<HTMLInstructions> {
 
     private getData(htmlContent: cheerio.CheerioAPI, currArticle: cheerio.BasicAcceptedElems<any>,
                     multiple: boolean, attributes: string[], find: string[],
-                    htmlClass?: string | null): (string | HTMLAttribute)[] | string {
+                    htmlClass?: string | null, asHtml: boolean = false): (string | HTMLAttribute)[] | string {
 
         // Save the point where the data is stored.
         const dataStoredAt: string = find.length > 0 ? find[find.length - 1] : "";
@@ -268,7 +280,7 @@ export class HTMLParser extends Parser<HTMLInstructions> {
 
         // We only take one item, so return the text from the current location
         if (!multiple && attributes.length == 0)
-            return finalLocation.text();
+            return asHtml ? (finalLocation.html() ?? '') : finalLocation.text();
 
         if (multiple) {
             const results: (string | HTMLAttribute)[] = [];
@@ -282,7 +294,7 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                     return;
                 }
 
-                const text = location.text();
+                const text = asHtml ? (location.html() ?? '') : location.text();
                 if (text !== '') results.push(text);
             });
 
