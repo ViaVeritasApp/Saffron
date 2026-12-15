@@ -2,7 +2,7 @@ import type {AxiosResponse} from "axios";
 import {Article} from "../types/article.js";
 import {Parser} from "../types/parser.js";
 import {Source} from "../types/source.js";
-import {cleanupHTMLText} from "../utils/decode.js";
+import {cleanupHTMLContent, cleanupHTMLText, cleanupTextField} from "../utils/decode.js";
 import {extractLinks} from "../utils/html.js";
 
 type Instructions = {
@@ -38,6 +38,8 @@ type Instructions = {
         disable_thumbnail?: boolean;
     };
 };
+
+const MAX_CATEGORIES = 500;
 
 export class WordpressV2Parser extends Parser<Instructions> {
     static id = 'wordpress-v2';
@@ -192,7 +194,7 @@ export class WordpressV2Parser extends Parser<Instructions> {
         const articles: Article[] = [];
 
         const parsedCategories = Array.isArray(categories) ?
-            categories.map((category: any) => {
+            categories.slice(0, MAX_CATEGORIES).map((category: any) => {
                 const links: string[] = [];
 
                 const linkCatsKeys = Object.keys(category._links);
@@ -205,10 +207,15 @@ export class WordpressV2Parser extends Parser<Instructions> {
                 return {
                     id: category.id,
                     description: cleanupHTMLText(category.description, false),
-                    name: cleanupHTMLText(category.name, true),
+                    name: cleanupTextField(category.name),
                     links
                 };
             }) : [];
+
+        const categoriesById = new Map<string, any>();
+        for (const category of parsedCategories) {
+            if (!categoriesById.has(String(category.id))) categoriesById.set(String(category.id), category);
+        }
 
         let count = 0
         for (const p of posts) {
@@ -222,8 +229,8 @@ export class WordpressV2Parser extends Parser<Instructions> {
                 extra: {},
             } as Partial<Article>;
 
-            article.title = cleanupHTMLText(p.title.rendered, true);
-            article.content = cleanupHTMLText(p.content.rendered, false);
+            article.title = cleanupTextField(p.title.rendered);
+            article.content = cleanupHTMLContent(p.content.rendered);
             article.url = cleanupHTMLText(p.link, false);
 
             if (instructions.articles!.dates!.gmt) {
@@ -240,8 +247,8 @@ export class WordpressV2Parser extends Parser<Instructions> {
                 article.attachments!.push(...extractLinks(article.content));
             }
 
-            for (const cId of p.categories ?? []) {
-                const cat = parsedCategories.find((c: any) => c.id == cId)
+            for (const cId of (Array.isArray(p.categories) ? p.categories : []).slice(0, MAX_CATEGORIES)) {
+                const cat = categoriesById.get(String(cId));
                 if (cat) {
                     article.categories?.push({
                         name: cat.name,
@@ -275,7 +282,9 @@ export class WordpressV2Parser extends Parser<Instructions> {
 
             // Can get anything from guid, type, slug to title content etc...
             for (const elem of include) {
-                if (p[elem]?.rendered != null) {
+                if (elem === 'title') {
+                    article.extra!.title = cleanupTextField(p.title?.rendered ?? p.title);
+                } else if (p[elem]?.rendered != null) {
                     article.extra![elem] = p[elem].rendered
                 } else {
                     article.extra![elem] = p[elem]

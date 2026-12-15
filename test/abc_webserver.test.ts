@@ -1,5 +1,6 @@
 import express from "express";
 import * as path from "node:path";
+import zlib from "node:zlib";
 
 const app = express();
 
@@ -41,6 +42,18 @@ app.get('/rss3', function (req, res) {
     });
 });
 
+app.get('/unsafe-links', function (req, res) {
+    res.status(200).send(`<div class="item">
+        <a class="t" href="javascript:alert(1)">One</a>
+        <img class="i" src="data:image/png;base64,AA">
+        <p class="c"><a href="java&#9;script:alert(1)">x</a><a href="/ok">ok</a><a href="https://example.com/a">a</a><a href="mailto:a@example.com">m</a></p>
+    </div>`);
+});
+
+app.get('/dates', function (req, res) {
+    res.status(200).send(`<div class="item"><span class="d">&lt;img src=x onerror=alert(1)&gt;<b>12/03/2024</b></span></div>`);
+});
+
 app.get('/html1', function (req, res) {
     res.status(200).sendFile('./webfiles/html1.html', {
         root: path.join(process.cwd(), 'test')
@@ -60,6 +73,21 @@ app.get('/html4', function (req, res) {
     res.status(200).sendFile('./webfiles/html4.html', {
         root: path.join(process.cwd(), 'test')
     });
+});
+
+const compressed = zlib.gzipSync(Buffer.alloc(11 * 1024 * 1024, 'a'));
+app.get('/gzip-11mb', function (req, res) {
+    res.status(200).set({'Content-Encoding': 'gzip', 'Content-Type': 'text/plain'}).send(compressed);
+});
+
+app.get('/trickle', function (req, res) {
+    res.status(200).set('Content-Type', 'text/plain');
+    const timer = setInterval(() => res.write('a'), 50);
+    req.on('close', () => clearInterval(timer));
+});
+
+app.get('/redirect', function (req, res) {
+    res.redirect(302, 'http://127.0.0.1:3123/rss1');
 });
 
 app.listen(3123, () => {

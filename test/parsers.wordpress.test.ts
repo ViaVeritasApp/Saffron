@@ -1,6 +1,6 @@
 import {expect} from "chai";
 import fs from "node:fs";
-import {getApp} from "../src/index.js";
+import {getApp, WordpressV2Parser} from "../src/index.js";
 
 describe("WordPress parser", function () {
     it('Test 1', function () {
@@ -14,7 +14,7 @@ describe("WordPress parser", function () {
 
             const article = articles[0];
             expect(article.title).to.equal('Αναζήτηση εκπαιδευτικού από τον Όμιλο InTeLab');
-            expect(article.content).to.equal("<p>Ο εκπαιδευτικός όμιλος InTeLab αναζητεί καθηγητές/τριες</p>\n<p>Μερικής απασχόλησης για την διδασκαλία εκπαιδευτικής ρομποτικής τόσο στα κέντρα μας αλλά και για μαθήματα σε συνεργαζόμενους χώρους σε όλη την Αττική!</p>\n<p><strong>Απαραίτητα προσόντα υποψηφίου:</strong></p>\n<p>Απόφοιτος/η: </p>\n<ul><li>Παιδαγωγικών σπουδών</li><li>Πληροφορικής/Ψηφιακών Συστημάτων</li><li>Θετικών επιστημών</li></ul>\n<p><strong>Προσφέρουμε:</strong></p>\n<p>Εκπαίδευση και συνεχή καθοδήγηση.</p>\n<p>Στείλε μας το βιογραφικό σου στο <a href=\"mailto:info@intelab.gr\">info@intelab.gr</a> ή επικοινώνησε μαζί μας στο 2109851172-4.</p>");
+            expect(article.content).to.equal("<p>Ο εκπαιδευτικός όμιλος InTeLab αναζητεί καθηγητές/τριες</p>\n<p>Μερικής απασχόλησης για την διδασκαλία εκπαιδευτικής ρομποτικής τόσο στα κέντρα μας αλλά και για μαθήματα σε συνεργαζόμενους χώρους σε όλη την Αττική!</p>\n<p><strong>Απαραίτητα προσόντα υποψηφίου:</strong></p>\n<p>Απόφοιτος/η: </p>\n<ul><li>Παιδαγωγικών σπουδών</li><li>Πληροφορικής/Ψηφιακών Συστημάτων</li><li>Θετικών επιστημών</li></ul>\n<p><strong>Προσφέρουμε:</strong></p>\n<p>Εκπαίδευση και συνεχή καθοδήγηση.</p>\n<p>Στείλε μας το βιογραφικό σου στο&nbsp;<a href=\"mailto:info@intelab.gr\">info@intelab.gr</a>&nbsp;ή επικοινώνησε μαζί μας στο 2109851172-4.</p>");
             expect(article.url).to.equal('https://www.ds.unipi.gr/2022/09/15/intelab_anazitisi_ekpaideytikou_sept_2022/');
             expect(article.categories.length).to.equal(1);
             expect(article.categories[0].name).to.equal('Προοπτικές Εργασίας');
@@ -26,10 +26,7 @@ describe("WordPress parser", function () {
                 'https://api.w.org/{rel}'
             ]);
             expect(article.publication_date).to.equal('2022-09-15T11:08:05');
-            expect(article.attachments.length).to.equal(1);
-            expect(article.attachments[0].text).to.equal('info@intelab.gr');
-            expect(article.attachments[0].value).to.equal('mailto:info@intelab.gr');
-            expect(article.attachments[0].attribute).to.equal('href');
+            expect(article.attachments.length).to.equal(0);
             expect(article.thumbnail_url).to.be.undefined;
         });
     });
@@ -64,5 +61,55 @@ describe("WordPress parser", function () {
             expect(article.thumbnail_url).to.be.undefined;
             expect(articles[1].thumbnail_url).to.equal('https://financeclub.unipi.gr/wp-content/uploads/2022/09/cfa-opengraph-share-image-768x401.png');
         });
+    });
+});
+
+describe("WordPress parser content", function () {
+    const parse = (posts: any[], categories: any[] = []) => {
+        const parser = new WordpressV2Parser();
+        parser.url = 'https://example.com';
+        const source: any = {name: 'wp-content', parser: 'wordpress-v2', options: {articles: {amount: 30}}};
+        source.instructions = parser.preprocess(undefined as any);
+        parser.source = source;
+        return parser.parse(source, [{data: JSON.stringify(categories)}, {data: JSON.stringify(posts)}] as any);
+    };
+
+    it('Keeps the escaping of the content', async function () {
+        const articles = await parse([{
+            title: {rendered: 'Post'},
+            content: {rendered: '<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp;lt;b&amp;gt;</p>'},
+            link: 'https://example.com/post',
+            date: '2022-09-15T11:08:05',
+            categories: [],
+        }]);
+        expect(articles[0].content).to.equal('<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp;lt;b&amp;gt;</p>');
+    });
+
+    it('Strips the title copied to extra', async function () {
+        const parser = new WordpressV2Parser();
+        parser.url = 'https://example.com';
+        const source: any = {name: 'wp-include', parser: 'wordpress-v2', options: {articles: {amount: 30}}};
+        source.instructions = parser.preprocess({articles: {include: ['title']}} as any);
+        parser.source = source;
+        const post = {title: {rendered: '&lt;img src=x onerror=alert(1)&gt;Post'}, content: {rendered: ''}, link: 'https://example.com/post', date: '2022-09-15T11:08:05', categories: []};
+        const articles = await parser.parse(source, [{data: '[]'}, {data: JSON.stringify([post])}] as any);
+        expect(articles[0].title).to.equal('Post');
+        expect(articles[0].extra.title).to.equal('Post');
+    });
+
+    it('Looks categories up by id and keeps 500 of them at most', async function () {
+        const categories = Array.from({length: 20000}, (_, i) => ({id: i, name: `c${i}`, description: '', _links: {}}));
+        const post = (ids: number[]) => ({
+            title: {rendered: 'Post'},
+            content: {rendered: ''},
+            link: 'https://example.com/post',
+            date: '2022-09-15T11:08:05',
+            categories: ids,
+        });
+        const start = Date.now();
+        const articles = await parse([post([3, 1, 600]), post(Array.from({length: 20000}, (_, i) => 100000 + i))], categories);
+        expect(Date.now() - start).to.be.below(1000);
+        expect(articles[0].categories.map(c => c.name)).to.deep.equal(['c3', 'c1']);
+        expect(articles[1].categories.length).to.equal(0);
     });
 });

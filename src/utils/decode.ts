@@ -268,21 +268,80 @@ export function decode(str: string): string {
     return str;
 }
 
-export function cleanupHTMLText(text: string, excessive: boolean): string {
-    text = decode(text);
-
+function collapseWhitespace(text: string): string {
     // Remove all consecutive \n, \t and spaces
-    text = text.replace(/ +(?= )/g, '')
+    return text.replace(/ +(?= )/g, '')
         .replace(/\t+(?=\t)/g, '')
         .replace(/\n+(?=\n)/gm, '')
         .trim();
+}
+
+export function cleanupHTMLText(text: string, excessive: boolean): string {
+    text = collapseWhitespace(decode(text));
 
     if (excessive) {
         text = text.replace(/\t/g, '')
-            .replace(/\n/gm, '')
-            .replace(/(<([^>]+)>)/gi, '');
+            .replace(/\n/gm, '');
         text = striptags(text);
     }
 
     return text;
+}
+
+/**
+ * Normalises the whitespace of a field that is HTML. Its entities stay as the site escaped them,
+ * since decoding them would turn escaped text into markup.
+ */
+export function cleanupHTMLContent(html: string | null | undefined): string {
+    return typeof html === 'string' ? collapseWhitespace(html) : '';
+}
+
+/**
+ * Normalises the whitespace of text read out of a page, whose entities are decoded already,
+ * and strips anything in it that reads as a tag.
+ */
+export function cleanupPageText(text: string | null | undefined): string {
+    return typeof text === 'string' ? striptags(collapseWhitespace(text)) : '';
+}
+
+export function escapeHTML(text: string): string {
+    return text.replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+export const MAX_TEXT_LENGTH = 1000;
+
+/**
+ * Cleans a field that is plain text, such as a title or a name, and cuts it to MAX_TEXT_LENGTH characters.
+ */
+export function cleanupTextField(text: string | null | undefined): string {
+    if (typeof text !== 'string') return '';
+    return cleanupHTMLText(text.slice(0, MAX_TEXT_LENGTH * 100), true).trim().slice(0, MAX_TEXT_LENGTH);
+}
+
+/**
+ * A publication date as a site wrote it, which may be free text: its entities decoded, with no tags,
+ * cut to MAX_TEXT_LENGTH characters. Any value that is not text is returned as it is.
+ */
+export function cleanupDateText<T>(value: T): T | string {
+    if (typeof value !== 'string') return value;
+    return striptags(cleanupHTMLText(value.slice(0, MAX_TEXT_LENGTH * 100), false)).trim().slice(0, MAX_TEXT_LENGTH);
+}
+
+/**
+ * cleanupTextField for a value that is text, or an element read with its attributes, whose text is in `_`
+ * (rss-parser) or `__text` (the XML parser). Any other value is returned as it is.
+ */
+export function cleanupTextValue(value: any): any {
+    if (typeof value === 'string') return cleanupTextField(value);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+
+    const cleaned = {...value};
+    for (const key of ['_', '__text']) {
+        if (typeof cleaned[key] === 'string') cleaned[key] = cleanupTextField(cleaned[key]);
+    }
+    return cleaned;
 }

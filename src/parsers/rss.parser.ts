@@ -3,8 +3,18 @@ import type {AxiosResponse} from "axios";
 import { Parser } from "../types/parser.js";
 import {Source} from "../types/source.js";
 import { Article } from "../types/article.js";
-import {cleanupHTMLText} from "../utils/decode.js";
+import {cleanupHTMLContent, cleanupHTMLText, cleanupTextField, cleanupTextValue} from "../utils/decode.js";
 import {extractLinks} from "../utils/html.js";
+import {createRequire} from "module";
+
+// rss-parser strips the tags of every item for its contentSnippet with patterns that scan the rest of the text
+// again at each "<", in quadratic time. These look for the end of each tag once.
+const rssUtils = createRequire(import.meta.url)('rss-parser/lib/utils.js');
+rssUtils.stripHtml = (str: string): string => str
+    .replace(/([^\n])<\/?(h|br|p|ul|ol|li|blockquote|section|table|tr|div)[^<>]*>([^\n])/gm, '$1\n$3')
+    .replace(/<[^<>]*>/g, '');
+
+const AUTHOR_FIELDS = ['dc:creator', 'creator', 'author'];
 
 export type RssInstructions = {
     extra_fields: string[];
@@ -96,11 +106,11 @@ export class RssParser extends Parser<RssInstructions> {
                 extra: {},
             } as Partial<Article>;
 
-            article.title = cleanupHTMLText(data.title ?? "", true);
-            article.content = cleanupHTMLText(data.content ?? "", false);
+            article.title = cleanupTextField(data.title);
+            article.content = cleanupHTMLContent(data.content);
             article.url = cleanupHTMLText(data.link ?? data.url ?? "", false);
             article.publication_date = cleanupHTMLText(data.pubDate ?? data.publication_date ?? "", false);
-            article.author_name = cleanupHTMLText(data.author ?? data.author_name ?? data.creator ?? data['dc:creator'], true);
+            article.author_name = cleanupTextField(data.author ?? data.author_name ?? data.creator ?? data['dc:creator']);
             article.author_image_url = cleanupHTMLText(data.author_image_url, false);
 
             article.thumbnail_url = data.thumbnail ?? data.thumbnail_url
@@ -115,7 +125,7 @@ export class RssParser extends Parser<RssInstructions> {
             if (data.categories) {
                 for (const c of data.categories) {
                     article.categories!.push({
-                        name: c,
+                        name: cleanupTextValue(c),
                         links: []
                     });
                 }
@@ -128,7 +138,7 @@ export class RssParser extends Parser<RssInstructions> {
             // Assign remaining fields too extra
             Object.entries(data).forEach(extra => {
                 if (RssParser.BASIC_DATA.includes(extra[0] as any) || !extra[1]) return;
-                article.extra![extra[0]] = extra[1];
+                article.extra![extra[0]] = AUTHOR_FIELDS.includes(extra[0]) ? cleanupTextValue(extra[1]) : extra[1];
             });
 
             articles.push(article as Article);

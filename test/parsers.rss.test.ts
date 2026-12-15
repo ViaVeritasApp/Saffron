@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import {getApp, Saffron} from "../src/index.js";
+import {getApp, RssParser, Saffron} from "../src/index.js";
 import {expect} from "chai";
 
 describe("RSS parser", function () {
@@ -72,5 +72,67 @@ describe("RSS parser", function () {
             expect(article.extra['test']).to.equal('Νέα Yποβολή αιτήσεων από 22/8/2022 μέχρι και 5/9/2022');
             expect(article.thumbnail_url).to.be.undefined;
         });
+    });
+});
+
+describe("RSS parser text fields", function () {
+    it('Strips tags from category names', async function () {
+        const parser = new RssParser();
+        parser.url = 'https://example.com/feed';
+        const source: any = {name: 'rss-text', parser: 'rss', options: {articles: {amount: 30}}, instructions: parser.preprocess(undefined as any)};
+        parser.source = source;
+
+        const feed = `<rss version="2.0"><channel><title>t</title><item><title>a</title>
+            <category>&lt;b&gt;News&lt;/b&gt;</category>
+            <category domain="https://example.com/c">&lt;i&gt;Sport&lt;/i&gt;</category>
+        </item></channel></rss>`;
+        const articles = await parser.parse(source, {data: feed});
+
+        expect(articles[0].categories[0].name).to.equal('News');
+        expect(articles[0].categories[1].name).to.deep.equal({_: 'Sport', $: {domain: 'https://example.com/c'}});
+    });
+
+    it('Keeps the escaping of the content', async function () {
+        const parser = new RssParser();
+        parser.url = 'https://example.com/feed';
+        const source: any = {name: 'rss-content', parser: 'rss', options: {articles: {amount: 30}}, instructions: parser.preprocess(undefined as any)};
+        parser.source = source;
+
+        const feed = `<rss version="2.0"><channel><title>t</title><item><title>a</title>
+            <description><![CDATA[<p>&lt;img src=x onerror=alert(1)&gt;</p>]]></description>
+        </item></channel></rss>`;
+        const articles = await parser.parse(source, {data: feed});
+
+        expect(articles[0].content).to.equal('<p>&lt;img src=x onerror=alert(1)&gt;</p>');
+    });
+
+    it('Strips the author copied to extra', async function () {
+        const parser = new RssParser();
+        parser.url = 'https://example.com/feed';
+        const source: any = {name: 'rss-author', parser: 'rss', options: {articles: {amount: 30}}, instructions: parser.preprocess(undefined as any)};
+        parser.source = source;
+
+        const feed = `<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>t</title><item><title>a</title>
+            <dc:creator>&lt;img src=x onerror=alert(1)&gt;Jane</dc:creator>
+        </item></channel></rss>`;
+        const articles = await parser.parse(source, {data: feed});
+
+        expect(articles[0].author_name).to.equal('Jane');
+        expect(articles[0].extra['dc:creator']).to.equal('Jane');
+    });
+
+    it('Parses an item with many unclosed tags in linear time', async function () {
+        const parser = new RssParser();
+        parser.url = 'https://example.com/feed';
+        const source: any = {name: 'rss-long', parser: 'rss', options: {articles: {amount: 30}}, instructions: parser.preprocess(undefined as any)};
+        parser.source = source;
+
+        const feed = `<rss version="2.0"><channel><title>t</title><item><title>a</title>
+            <description><![CDATA[${'x<p'.repeat(20000)}]]></description>
+        </item></channel></rss>`;
+        const start = Date.now();
+        const articles = await parser.parse(source, {data: feed});
+        expect(Date.now() - start).to.be.below(1000);
+        expect(articles.length).to.equal(1);
     });
 });

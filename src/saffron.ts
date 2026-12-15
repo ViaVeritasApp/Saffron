@@ -7,6 +7,8 @@ import {Parser} from "./types/parser.js";
 import {Scheduler} from "./types/scheduler.js";
 import {Source} from "./types/source.js";
 import {sleep} from "./utils/common.js";
+import {webUrl} from "./utils/network.js";
+import {cleanupDateText} from "./utils/decode.js";
 
 export type Options = {
     scheduler?: (app: Saffron) => Scheduler;
@@ -24,6 +26,7 @@ export class Saffron {
         this.options ??= {};
         this.options.sources ??= {};
         this.options.sources.ignore_certificates ??= false;
+        this.options.sources.allow_private_hosts ??= false;
         this.options.sources.delay_between_requests ??= 100;
         this.options.sources.articles ??= {};
         this.options.sources.articles.amount ??= 30;
@@ -77,6 +80,7 @@ export class Saffron {
         // Default from global options
         source.options ??= {};
         source.options.ignore_certificates ??= this.options!.sources?.ignore_certificates;
+        source.options.allow_private_hosts ??= this.options!.sources?.allow_private_hosts;
         source.options.axios ??= this.options!.sources?.axios;
         source.options.delay_between_requests ??= this.options!.sources?.delay_between_requests;
         source.options.articles ??= {};
@@ -122,7 +126,8 @@ export class Saffron {
                     throw new Error(`could not find any implementation with name ${impName}`);
                 }
 
-                parser.dynamicSourceFile = dsf;
+                // Each scrape gets its own object over the implementation, so the source and URL it sets stay its own.
+                parser.dynamicSourceFile = Object.create(dsf);
             }
 
             // Delay between requests
@@ -136,6 +141,8 @@ export class Saffron {
 
                 const articles = await parser.parse(source, response);
                 for (const a of articles) {
+                    keepWebUrls(a);
+                    a.publication_date = cleanupDateText(a.publication_date);
                     a.source = source.name;
                     a.timestamp = Date.now();
 
@@ -172,5 +179,16 @@ export class Saffron {
             articles: result,
             errors
         };
+    }
+}
+
+function keepWebUrls(article: Article): void {
+    article.url = webUrl(article.url)!;
+    article.thumbnail_url = webUrl(article.thumbnail_url)!;
+    article.author_image_url = webUrl(article.author_image_url)!;
+    if (Array.isArray(article.attachments))
+        article.attachments = article.attachments.filter(a => a?.value === undefined || webUrl(a.value) !== undefined);
+    for (const category of Array.isArray(article.categories) ? article.categories : []) {
+        if (Array.isArray(category?.links)) category.links = category.links.filter(link => webUrl(link) !== undefined);
     }
 }

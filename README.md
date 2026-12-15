@@ -136,6 +136,20 @@ Default value is `100`.
 
 The axios configuration to be used for the requests. Can be JSON or function `(source: Source<any>) => Promise<AxiosRequestConfig>`.`
 
+Unless this configuration sets them, a response is at most 10 MiB once decompressed (`maxContentLength`, `maxBodyLength`),
+a request ends after 30 seconds (`timeout`, which is also the deadline for the whole response) and follows at most 5 redirects (`maxRedirects`).
+
+#### `allow_private_hosts`
+
+Saffron refuses to connect to a loopback, private, link-local, carrier-grade NAT, multicast or reserved address,
+whether a URL names it or a hostname resolves to it, redirects included.
+`true` allows every such address; an array of hostnames or IP addresses allows those alone.
+
+The check is made by Saffron's own HTTP agents. An `httpAgent` or `httpsAgent` given through `axios`,
+or a dynamic parser that makes its own requests, decides for itself which addresses it reaches.
+
+Default value is `false`.
+
 #### `preprocessor`
 
 A preprocessor function that will be called between the request and the article parsing.
@@ -351,6 +365,7 @@ type Source<I> = {
   // Override Saffron's default options.
   options?: {
     ignore_certificates?: boolean;
+    allow_private_hosts?: boolean | string[];
     delay_between_requests?: number;
     axios?: AxiosRequestConfig | ((source: Source<I>) => Promise<AxiosRequestConfig>);
     preprocessor?: (responses: any, source: Source<I>) => Promise<any>;

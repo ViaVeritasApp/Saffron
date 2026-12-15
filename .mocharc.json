@@ -8,7 +8,8 @@
         "test/parsers.json.test.ts",
         "test/parsers.rss.test.ts",
         "test/parsers.wordpress.test.ts",
-        "test/parsers.xml.test.ts"
+        "test/parsers.xml.test.ts",
+        "test/request.test.ts"
     ],
     "recursive": false,
     "timeout": 5000,

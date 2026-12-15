@@ -14,7 +14,8 @@ type Options = {
      */
     request_interval?: number;
     /**
-     * If set to true, it will wait until the request function finishes before starting the next one.
+     * If set to true, it will wait until the request function and the scrapes it started finish before starting
+     * the next one. A source that is still being scraped is never started again meanwhile.
      * Defaults to true
      */
     wait_to_finish?: boolean;
@@ -49,6 +50,7 @@ export class ExternalScheduler extends Scheduler {
         this._running = true;
 
         let checking = false;
+        const scraping = new Set<string>();
         this.interval = setInterval(async () => {
             if (!this.running) return;
 
@@ -62,8 +64,12 @@ export class ExternalScheduler extends Scheduler {
                 });
             if (_reset) _reset = false;
 
+            const scrapes: Promise<void>[] = [];
             for (const source of result.items) {
-                this.saffron.scrape(source)
+                if (scraping.has(source.name)) continue;
+                scraping.add(source.name);
+
+                scrapes.push(this.saffron.scrape(source)
                     .then(result => {
                         if (result.articles) {
                             this.fire('success', source, result.articles, null);
@@ -75,9 +81,11 @@ export class ExternalScheduler extends Scheduler {
                     })
                     .catch(e => {
                         this.fire('error', source, [], e);
-                    });
+                    })
+                    .finally(() => scraping.delete(source.name)));
             }
 
+            if (this.options.wait_to_finish) await Promise.allSettled(scrapes);
             checking = false;
         }, this.options.request_interval);
     }

@@ -1,4 +1,4 @@
-import {getApp} from "../src/index.js";
+import {getApp, HTMLParser} from "../src/index.js";
 import {expect} from "chai";
 import fs from "node:fs"
 
@@ -142,5 +142,145 @@ describe("HTML parser", function () {
                 expect(article.title).to.not.equal("ΠΡΟΓΡΑΜΜΑ ΚΛΕΙΣΤΗΣ ΑΙΘΟΥΣΑΣ ΑΘΛΟΠΑΙΔΙΩΝ 2022 - 2023");
             }
         });
+    });
+});
+
+function parseHTML(page: string, article: any, extra: any = {}, amount: number = 30) {
+    const parser = new HTMLParser();
+    parser.url = 'https://example.com/news';
+    const source: any = {
+        name: 'html-unit',
+        parser: 'html',
+        options: {articles: {amount, extract_attachments_from_content: true}},
+        instructions: {container: '.item', article, ...extra},
+    };
+    parser.validate(source.instructions);
+    parser.source = source;
+    return parser.parse(source, {data: page} as any);
+}
+
+describe("HTML parser text", function () {
+    const page = `<div class="item"><p class="body">&lt;script&gt;alert(1)&lt;/script&gt; &amp;lt;b&amp;gt; text</p><span class="x">&lt;b&gt;hi&lt;/b&gt;</span></div>`;
+
+    it('Returns text read from the page as text', async function () {
+        const articles = await parseHTML(page, {content: {class: '.body'}, x: {class: '.x'}});
+        expect(articles[0].content).to.equal('alert(1) &lt;b&gt; text');
+        expect(articles[0].extra.x).to.equal('hi');
+    });
+
+    it('Keeps the escaping of markup read with html', async function () {
+        const articles = await parseHTML(page, {content: {class: '.body', html: true}});
+        expect(articles[0].content).to.equal('&lt;script&gt;alert(1)&lt;/script&gt; &amp;lt;b&amp;gt; text');
+    });
+
+    it('Returns attachment text with no tags', async function () {
+        const articles = await parseHTML('<div class="item"><a class="f" href="https://example.com/f.pdf">&lt;img src=x onerror=alert(1)&gt;File</a></div>', {
+            attachments: {class: '.f', attributes: ['href']},
+        });
+        expect(articles[0].attachments.map(a => a.text)).to.deep.equal(['File']);
+    });
+
+    it('Escapes text joined into a field read with html', async function () {
+        const articles = await parseHTML(page, {
+            content: {class: '.body', html: true},
+            x: {class: '.x', parent: 'content'},
+        });
+        expect(articles[0].content).to.equal('&lt;script&gt;alert(1)&lt;/script&gt; &amp;lt;b&amp;gt; text&lt;b&gt;hi&lt;/b&gt;');
+    });
+});
+
+describe("HTML parser limits", function () {
+    it('Refuses a page whose markup would make too many elements', async function () {
+        const page = '<p>' + Array.from({length: 2000}, (_, i) => `<b class="c${i}">`).join('') + '<div class="item"><p class="body">x</p></div>'.repeat(5000);
+        const start = Date.now();
+        let error: any;
+        try {
+            await parseHTML(page, {content: {class: '.body'}});
+        } catch (e) {
+            error = e;
+        }
+        expect(error?.message).to.contain('tags');
+        expect(Date.now() - start).to.be.below(500);
+    });
+
+    it('Reads the fields of a container with many children in linear time', async function () {
+        const page = `<div class="item">${'<br>'.repeat(30000)}<p class="title">Title</p><p class="body">Body</p></div>`;
+        const start = Date.now();
+        const articles = await parseHTML(page, {title: {class: '.title'}, content: {class: '.body'}});
+        expect(Date.now() - start).to.be.below(1000);
+        expect(articles[0].title).to.equal('Title');
+        expect(articles[0].content).to.equal('Body');
+    });
+});
+
+describe("HTML parser nested matches", function () {
+    const nested = `<div class="item">${'<div class="t" data-a="1" data-b="2">x'.repeat(3000)}${'</div>'.repeat(3001)}`;
+
+    it('Reads the text of nested matches once', async function () {
+        const start = Date.now();
+        const articles = await parseHTML(nested, {
+            content: {class: '.t'},
+            list: {class: '.t', multiple: true},
+            attrs: {class: '.t', attributes: ['data-a', 'data-b']},
+        });
+        expect(Date.now() - start).to.be.below(1000);
+        expect(articles[0].content).to.equal('x'.repeat(3000));
+        expect(articles[0].extra.list).to.deep.equal(['x'.repeat(3000)]);
+        expect(articles[0].extra.attrs.map((a: any) => a.text)).to.deep.equal(['x'.repeat(3000), 'x'.repeat(3000)]);
+    });
+
+    it('Keeps 500 matches of a field at most', async function () {
+        const page = `<div class="item">${'<span class="s">y</span>'.repeat(800)}</div>`;
+        const articles = await parseHTML(page, {list: {class: '.s', multiple: true}});
+        expect(articles[0].extra.list.length).to.equal(500);
+    });
+});
+
+describe("HTML parser skip", function () {
+    it('Counts skipped containers toward the amount', async function () {
+        const page = '<div class="item"><p class="t">ad</p></div>' + '<div class="item"><p class="t">news</p></div>'.repeat(5);
+        const articles = await parseHTML(page, {title: {class: '.t'}}, {skip: [{selector: '.t', text: 'ad'}]}, 3);
+        expect(articles.map(a => a.title)).to.deep.equal(['news', 'news']);
+    });
+
+    it('Compares the text of nested matches once, and no text past 10000 characters', async function () {
+        const page = `<div class="item"><h2>first</h2><p class="t">a<span class="t">d</span></p></div><div class="item"><h2>second</h2><p class="t">${' '.repeat(20000)}ad</p></div>`;
+        const articles = await parseHTML(page, {title: {class: 'h2'}}, {skip: [{selector: '.t', text: 'ad'}]});
+        expect(articles.map(a => a.title)).to.deep.equal(['second']);
+    });
+});
+
+describe("Article URLs", function () {
+    it('Drops URLs whose scheme is not http or https and keeps relative ones', async function () {
+        const {articles} = await getApp().scrape({
+            name: 'unsafe-links',
+            url: 'http://127.0.0.1:3123/unsafe-links',
+            parser: 'html',
+            options: {},
+            instructions: {
+                container: '.item',
+                article: {
+                    url: {class: '.t', attributes: ['href']},
+                    thumbnail_url: {class: '.i', attributes: ['src']},
+                    content: {class: '.c', html: true},
+                },
+            },
+        } as any);
+        expect(articles[0].url).to.be.undefined;
+        expect(articles[0].thumbnail_url).to.be.undefined;
+        expect(articles[0].attachments.map(a => a.value)).to.deep.equal(['/ok', 'https://example.com/a']);
+    });
+});
+
+describe("Publication dates", function () {
+    it('Come back with no tags', async function () {
+        const {articles} = await getApp().scrape({
+            name: 'dates',
+            url: 'http://127.0.0.1:3123/dates',
+            parser: 'html',
+            options: {},
+            instructions: {container: '.item', article: {publication_date: {class: '.d'}}},
+        } as any);
+        expect(articles[0].publication_date).to.equal('12/03/2024');
     });
 });

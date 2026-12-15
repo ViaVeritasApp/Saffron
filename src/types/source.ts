@@ -12,6 +12,7 @@ export type Source<I> = {
 
     options?: {
         ignore_certificates?: boolean;
+        allow_private_hosts?: boolean | string[];
         delay_between_requests?: number;
         axios?: AxiosRequestConfig | ((source: Source<I>) => Promise<AxiosRequestConfig>);
         preprocessor?: (responses: any, source: Source<I>) => Promise<any>;

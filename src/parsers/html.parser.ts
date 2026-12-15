@@ -1,10 +1,14 @@
 import type {AxiosResponse} from "axios";
 import * as cheerio from 'cheerio';
+import striptags from "striptags";
 import { Parser } from "../types/parser.js";
 import {Source} from "../types/source.js";
 import { Article } from "../types/article.js";
-import {cleanupHTMLText} from "../utils/decode.js";
-import {extractLinks, isSkippedHTMLNode, parseHTMLField} from "../utils/html.js";
+import {cleanupPageText, cleanupTextField, escapeHTML} from "../utils/decode.js";
+import {
+    attachmentText, extractLinks, findIn, isSkippedHTMLNode, MAX_FIELD_LENGTH, MAX_MATCHES, MAX_TAGS, outermost,
+    parseHTMLField, selectionText, withinMarkupLimits
+} from "../utils/html.js";
 
 export type HtmlSkipOptions = {
     selector?: string;
@@ -142,13 +146,17 @@ export class HTMLParser extends Parser<HTMLInstructions> {
     async parse(source: Source<HTMLInstructions>, response: AxiosResponse): Promise<Article[]> {
         const instructions = source.instructions;
 
+        if (!withinMarkupLimits(response.data))
+            throw new Error(`the page has more than ${MAX_TAGS} tags or too many formatting elements left open`);
+
         const articles: Article[] = [];
         const cheerioLoad = cheerio.load(response.data, {
             scriptingEnabled: instructions.scripting_enabled,
         });
 
+        let examined = 0;
         cheerioLoad(instructions.container).each((index, element) => {
-            if (articles.length >= source.options?.articles?.amount!) return;
+            if (examined++ >= source.options?.articles?.amount!) return false;
             if (isSkippedHTMLNode(instructions.skip, cheerioLoad, element, index)) return;
 
             const articleData: Record<string, any> = {};
@@ -170,8 +178,8 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                 const asHtml = opts.html ?? false;
 
                 if (find.length == 0 && !multiple && attributes.length == 0) {
-                    const location = cheerioLoad(element).find(opts.class!);
-                    articleData[item] = asHtml ? (location.html() ?? '') : location.text();
+                    const location = findIn(cheerioLoad(element), opts.class!);
+                    articleData[item] = asHtml ? (location.html() ?? '') : selectionText(location);
                 } else
                     articleData[item] = this.getData(cheerioLoad, element, multiple, attributes, find, _class, asHtml);
             }
@@ -181,14 +189,18 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                 const parent = options[item].parent;
                 if (!parent) continue;
 
+                // Text joined into markup is escaped, so it stays text.
+                const intoMarkup = options[parent]?.html === true && !options[item].html && options[item].static === undefined;
+                const join = (value: any) => intoMarkup && typeof value === 'string' ? escapeHTML(value) : value;
+
                 // Parent is string
                 if (typeof articleData[parent] === 'string') {
                     // Parent (string) - Child (string)
                     if (typeof articleData[item] === 'string')
-                        articleData[parent] += articleData[item];
+                        articleData[parent] += join(articleData[item]);
                     // Parent (string) - Child (array)
                     else if (Array.isArray(articleData[item]))
-                        articleData[parent] += articleData[item].reduce((acc, curr) => acc + curr.value, '');
+                        articleData[parent] += articleData[item].reduce((acc, curr) => acc + join(curr.value), '');
                 } else if (Array.isArray(articleData[parent])) {
                     // Parent (array) - Child (string)
                     if (typeof articleData[item] === 'string')
@@ -208,7 +220,8 @@ export class HTMLParser extends Parser<HTMLInstructions> {
             const keepsMarkup = (field: string) => options[field]?.html === true;
 
             article.title = parseHTMLField(articleData.title, true, keepsMarkup('title'));
-            article.content = parseHTMLField(articleData.content, false, keepsMarkup('content'));
+            const content = parseHTMLField(articleData.content, false, true);
+            article.content = keepsMarkup('content') ? content : cleanupPageText(content);
             article.url = parseHTMLField(articleData.url, false);
             article.publication_date = parseHTMLField(articleData.publication_date, false);
             article.thumbnail_url = parseHTMLField(articleData.thumbnail_url, false);
@@ -220,20 +233,20 @@ export class HTMLParser extends Parser<HTMLInstructions> {
                 if (Array.isArray(articleData.categories)) {
                     for(const c of articleData.categories) {
                         article.categories!.push({
-                            name: cleanupHTMLText(c, true),
+                            name: cleanupTextField(c),
                             links: [this.url]
                         });
                     }
                 } else {
                     article.categories!.push({
-                        name: cleanupHTMLText(articleData.categories, true),
+                        name: cleanupTextField(articleData.categories),
                         links: [this.url]
                     });
                 }
             }
 
             for(const d of articleData.attachments ?? []) {
-                article.attachments!.push(d);
+                article.attachments!.push(typeof d === 'object' ? {...d, text: attachmentText(d.text)} : d);
             }
 
             if (source.options?.articles?.extract_attachments_from_content) {
@@ -241,9 +254,9 @@ export class HTMLParser extends Parser<HTMLInstructions> {
             }
 
             // For each extra data. Data that are not described in the baseData variable.
-            Object.entries(articleData).forEach(extra => {
-                if (HTMLParser.BASIC_DATA.includes(extra[0] as any) || !extra[1]) return;
-                article.extra![extra[0]] = extra[1];
+            Object.entries(articleData).forEach(([field, value]) => {
+                if (HTMLParser.BASIC_DATA.includes(field as any) || !value) return;
+                article.extra![field] = keepsMarkup(field) || options[field]?.static !== undefined ? value : this.asText(value);
             });
 
             articles.push(article as Article);
@@ -252,13 +265,22 @@ export class HTMLParser extends Parser<HTMLInstructions> {
         return articles;
     }
 
+    private asText(value: string | (string | HTMLAttribute)[]): string | (string | HTMLAttribute)[] {
+        if (typeof value === 'string') return striptags(value);
+        return value.map(item => typeof item === 'string' ? striptags(item) : item);
+    }
+
     private attributes(location: cheerio.Cheerio<any>, attributesArr: string[]): HTMLAttribute[] {
         // Search into same element if Instructions(Find = null) and class is the same
-        return attributesArr.filter(item => location.attr(item)).map(item => {
+        const present = attributesArr.filter(item => location.attr(item));
+        if (present.length == 0) return [];
+
+        const text = selectionText(location);
+        return present.map(item => {
             return {
                 attribute: item, //attribute
                 value: location.attr(item) ?? null, //value_of__requested_attribute
-                text: location.text(), //tag value
+                text, //tag value
             };
         });
     }
@@ -272,38 +294,45 @@ export class HTMLParser extends Parser<HTMLInstructions> {
 
         // Going deeper into the html content.
         let tmpElement = htmlContent(currArticle);
-        if (htmlClass) tmpElement = tmpElement.find(htmlClass);
-        if (multiple) find.slice(0, find.length - 1).forEach(value => tmpElement = htmlContent(tmpElement).find(value));
+        if (htmlClass) tmpElement = findIn(tmpElement, htmlClass);
+        if (multiple) find.slice(0, find.length - 1).forEach(value => tmpElement = findIn(tmpElement, value));
 
         // We are at the location of the information we want.
         let finalLocation = htmlContent(tmpElement);
 
         // We only take one item, so return the text from the current location
         if (!multiple && attributes.length == 0)
-            return asHtml ? (finalLocation.html() ?? '') : finalLocation.text();
+            return asHtml ? (finalLocation.html() ?? '') : selectionText(finalLocation);
 
         if (multiple) {
             const results: (string | HTMLAttribute)[] = [];
-            finalLocation.each((index, element) => {
+            let length = 0;
+            for (const element of outermost(finalLocation.toArray()).slice(0, MAX_MATCHES)) {
+                if (length >= MAX_FIELD_LENGTH) break;
+
                 let location = htmlContent(element);
                 if (dataStoredAt.length != 0)
-                    location = location.find(dataStoredAt);
+                    location = findIn(location, dataStoredAt);
 
                 if (attributes.length != 0) {
-                    this.attributes(location, attributes).forEach((object: HTMLAttribute) => results.push(object));
-                    return;
+                    this.attributes(location, attributes).forEach((object: HTMLAttribute) => {
+                        results.push(object);
+                        length += object.text.length;
+                    });
+                    continue;
                 }
 
-                const text = asHtml ? (location.html() ?? '') : location.text();
+                const text = asHtml ? (location.html() ?? '') : selectionText(location, MAX_FIELD_LENGTH - length);
+                length += text.length;
                 if (text !== '') results.push(text);
-            });
+            }
 
             return results;
         }
 
         // if (attributes.length != 0)
         if (dataStoredAt.length != 0)
-            finalLocation = finalLocation.find(dataStoredAt);
+            finalLocation = findIn(finalLocation, dataStoredAt);
         return this.attributes(finalLocation, attributes);
     }
 }

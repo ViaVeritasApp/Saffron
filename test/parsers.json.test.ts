@@ -1,6 +1,6 @@
 import {expect} from "chai";
 import fs from "node:fs";
-import {getApp} from "../src/index.js";
+import {getApp, JSONParser} from "../src/index.js";
 
 describe("JSON parser", function () {
     it('Test 1', function () {
@@ -22,5 +22,36 @@ describe("JSON parser", function () {
             expect(article.thumbnail_url).to.be.undefined;
             expect(articles[1].thumbnail_url).to.equal('https://financeclub.unipi.gr/wp-content/uploads/2022/09/cfa-opengraph-share-image-300x300.png');
         });
+    });
+});
+
+describe("JSON parser text fields", function () {
+    it('Strips tags from the title, the author and the categories', async function () {
+        const parser = new JSONParser();
+        parser.url = 'https://example.com/api';
+        const source: any = {
+            name: 'json-text',
+            parser: 'json',
+            options: {articles: {amount: 30}},
+            instructions: {
+                container: [],
+                article: {
+                    title: {find: ['title']},
+                    author_name: {find: ['author']},
+                    categories: {find: ['tags']},
+                },
+            },
+        };
+        parser.source = source;
+
+        const articles = await parser.parse(source, {data: JSON.stringify([{
+            title: '<img src=x onerror=alert(1)>Title',
+            author: '<b>Jane</b> &lt;script&gt;',
+            tags: ['<i>News</i>', 'Plain'],
+        }])} as any);
+
+        expect(articles[0].title).to.equal('Title');
+        expect(articles[0].author_name).to.equal('Jane');
+        expect(articles[0].categories.map(c => c.name)).to.deep.equal(['News', 'Plain']);
     });
 });

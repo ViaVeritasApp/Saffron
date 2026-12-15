@@ -1,8 +1,8 @@
-import {getApp, initializeApp} from "../src/index.js";
+import {getApp, initializeApp, Parser} from "../src/index.js";
 import {expect} from "chai";
 import {Dynamic1} from "./abc_dynamics.js";
 
-initializeApp({})
+initializeApp({sources: {allow_private_hosts: true}})
 
 describe("Dynamic parser", function () {
     it('Test 1', function () {
@@ -34,5 +34,39 @@ describe("Dynamic parser", function () {
             expect(article.attachments.length).to.equal(0);
             expect(article.thumbnail_url).to.be.undefined;
         });
+    });
+});
+
+class Echo extends Parser<any> {
+    get name(): string {
+        return 'echo';
+    }
+
+    validate(): void {
+    }
+
+    async request(): Promise<any> {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return this.url;
+    }
+
+    async parse(source: any, url: any): Promise<any[]> {
+        return [{title: `${source.name} ${url} ${this.url}`, categories: [], attachments: [], extra: {}}];
+    }
+}
+
+describe("Dynamic parser state", function () {
+    it('Keeps the source and URL of each scrape apart', async function () {
+        const echo = new Echo();
+        const scrape = (name: string) => getApp().scrape({
+            url: `http://127.0.0.1:3123/${name}`,
+            name,
+            parser: 'dynamic',
+            options: {dynamic_sources: [echo]},
+            instructions: {implementation: 'echo'},
+        });
+        const [a, b] = await Promise.all([scrape('a'), scrape('b')]);
+        expect(a.articles[0].title).to.equal('a http://127.0.0.1:3123/a http://127.0.0.1:3123/a');
+        expect(b.articles[0].title).to.equal('b http://127.0.0.1:3123/b http://127.0.0.1:3123/b');
     });
 });

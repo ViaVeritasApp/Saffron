@@ -1,8 +1,14 @@
 import axios, {AxiosRequestConfig, AxiosResponse} from "axios";
+import http from "http";
 import https from "https";
 import {deepmerge} from "../utils/json.js";
+import {guardAgent} from "../utils/network.js";
 import {Article} from "./article.js";
 import {Source} from "./source.js";
+
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const REQUEST_TIMEOUT = 30 * 1000;
+const MAX_REDIRECTS = 5;
 
 export abstract class Parser<I> {
     // Exp. If you remove the title, then the title is going to be on the extra information of each article.
@@ -77,11 +83,25 @@ export abstract class Parser<I> {
         }
 
         // An agent supplied through `options.axios` already carries its own TLS
-        // settings, so it is left alone.
-        if (this.source.options?.ignore_certificates && !options.httpsAgent)
-            options.httpsAgent = new https.Agent({
-                rejectUnauthorized: false
-            });
+        // settings and its own idea of which hosts it may reach, so it is left alone.
+        const ignoreCertificates = this.source.options?.ignore_certificates ?? false;
+        const allowPrivateHosts = this.source.options?.allow_private_hosts ?? false;
+        const allowed = allowPrivateHosts === true ? null : new Set((allowPrivateHosts || []).map(h => h.toLowerCase()));
+
+        if (allowed && !options.httpAgent)
+            options.httpAgent = guardAgent(new http.Agent(), allowed);
+
+        if ((allowed || ignoreCertificates) && !options.httpsAgent) {
+            const agent = new https.Agent({rejectUnauthorized: !ignoreCertificates});
+            options.httpsAgent = allowed ? guardAgent(agent, allowed) : agent;
+        }
+
+        options.maxContentLength ??= MAX_RESPONSE_BYTES;
+        options.maxBodyLength ??= MAX_RESPONSE_BYTES;
+        options.timeout ??= REQUEST_TIMEOUT;
+        options.maxRedirects ??= MAX_REDIRECTS;
+        // axios' timeout restarts with every chunk received, so a slow body also needs a deadline.
+        if (options.timeout && !options.signal) options.signal = AbortSignal.timeout(options.timeout);
 
         options.responseType = 'arraybuffer';
         options.responseEncoding = 'binary';

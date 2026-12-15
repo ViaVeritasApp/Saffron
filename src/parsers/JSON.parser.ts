@@ -3,6 +3,7 @@ import {Article} from "../types/article.js";
 import {Parser} from "../types/parser.js";
 import {Source} from "../types/source.js";
 import {parseField} from "../utils/common.js";
+import {cleanupTextValue} from "../utils/decode.js";
 import {extractLinks} from "../utils/html.js";
 import {getSafe, isSkippedJSONNode} from "../utils/json.js";
 
@@ -165,26 +166,26 @@ export class JSONParser extends Parser<Instructions> {
                 extra: {},
             } as Partial<Article>;
 
-            article.title = parseField(articleData.title);
+            article.title = cleanupTextValue(parseField(articleData.title));
             article.content = parseField(articleData.content);
             article.url = parseField(articleData.url);
             article.publication_date = parseField(articleData.publication_date);
             article.thumbnail_url = parseField(articleData.thumbnail_url);
 
-            article.author_name = parseField(articleData.author_name);
+            article.author_name = cleanupTextValue(parseField(articleData.author_name));
             article.author_image_url = parseField(articleData.author_image_url);
 
             if (articleData.categories) {
                 if (Array.isArray(articleData.categories)) {
                     for (const c of articleData.categories) {
                         article.categories!.push({
-                            name: c,
+                            name: cleanupTextValue(c),
                             links: [this.url]
                         });
                     }
                 } else {
                     article.categories!.push({
-                        name: articleData.categories,
+                        name: cleanupTextValue(articleData.categories),
                         links: [this.url]
                     });
                 }
